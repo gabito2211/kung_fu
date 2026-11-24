@@ -3,8 +3,51 @@
 #include "Enemy.hpp"
 #include "Tilemap.hpp"
 #include <iostream>
+#include <cstdlib>
+#include <ctime>
+
+namespace {
+
+int getAttackStats(AttackType type, bool& isFinisher) {
+    isFinisher = false;
+    switch (type) {
+        case AttackType::Punch:    return 5;
+        case AttackType::Kick:     return 10;
+        case AttackType::Uppercut: isFinisher = true; return 25;
+        case AttackType::HighKick: isFinisher = true; return 30;
+        case AttackType::FlyKick:  return 15;
+        case AttackType::None:
+        default:                   return 0;
+    }
+}
+
+void resolveHit(Character& attacker, Character& target, bool isPlayerAttacker) {
+    if (attacker.isDead() || target.isDead() || target.isHurtState()) return;
+
+    AttackType active = attacker.getActiveAttack();
+    if (active == AttackType::None) return;
+
+    bool isFinisher = false;
+    int damage = getAttackStats(active, isFinisher);
+    sf::FloatRect hitbox = attacker.getActiveAttackBox();
+
+    if (hitbox.intersects(target.getBounds())) {
+        if (isPlayerAttacker) {
+            std::cout << "¡IMPACTO al enemigo! Daño: " << damage
+                      << (isFinisher ? " [REMATE ESPECIAL]\n" : "\n");
+        } else {
+            std::cout << "¡Ouch, daño recibido! Daño: " << damage
+                      << (isFinisher ? " [REMATE RECIBIDO]\n" : "\n");
+        }
+        target.takeHit(attacker.getPosition().x, damage, isFinisher);
+    }
+}
+
+} // namespace
 
 int main() {
+    std::srand(static_cast<unsigned int>(std::time(nullptr)));
+
     sf::RenderWindow window(sf::VideoMode(800, 600), "Kung Fu - Combat System");
     window.setFramerateLimit(60);
 
@@ -15,10 +58,12 @@ int main() {
     while (window.isOpen()) {
         sf::Event event;
         while (window.pollEvent(event)) {
-            if (event.type == sf::Event::Closed)
+            if (event.type == sf::Event::Closed) {
                 window.close();
+            }
 
-            if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+            if (event.type == sf::Event::MouseButtonPressed &&
+                event.mouseButton.button == sf::Mouse::Left) {
                 int gridX = event.mouseButton.x / TILE_SIZE;
                 int gridY = event.mouseButton.y / TILE_SIZE;
                 TileType current = tilemap.getTileAtPixel(event.mouseButton.x, event.mouseButton.y);
@@ -32,66 +77,30 @@ int main() {
             player.handleInput();
             player.update(tilemap);
         }
-        
+
         if (!enemy.isDead()) {
             enemy.update(tilemap, player);
         }
 
-        // --- 2. SISTEMA DE COMBATE Y COLISIONES ---
-        
-        // A. Jugador ataca al Enemigo
-        if (!player.isDead() && !enemy.isDead() && !enemy.getIsHurt()) {
-            bool attacking = player.getIsAttacking() || player.getIsKicking() || player.getIsUppercut() || player.getIsHighKick();
-            
-            if (attacking) {
-                sf::FloatRect hitbox;
-                int damage = 5;
-                bool isFinisher = false;
+        // 2. Sistema de combate y colisiones
+        resolveHit(player, enemy, true);
+        resolveHit(enemy, player, false);
 
-                if (player.getIsAttacking()) { hitbox = player.getAttackBox(); damage = 5; }
-                else if (player.getIsKicking()) { hitbox = player.getKickBox(); damage = 10; }
-                else if (player.getIsUppercut()) { hitbox = player.getUppercutBox(); damage = 25; isFinisher = true; }
-                else if (player.getIsHighKick()) { hitbox = player.getHighKickBox(); damage = 30; isFinisher = true; }
-
-                if (hitbox.intersects(enemy.getBounds())) {
-                    std::cout << "¡IMPACTO al enemigo! Daño: " << damage << (isFinisher ? " [REMATE ESPECIAL]\n" : "\n");
-                    enemy.takeHit(player.getPosition().x, damage, isFinisher);
-                }
-            }
-        }
-
-        // B. Enemigo ataca al Jugador
-        if (!player.isDead() && !enemy.isDead() && !player.getIsHurt()) {
-            bool attacking = enemy.getIsAttacking() || enemy.getIsKicking() || enemy.getIsUppercut() || enemy.getIsHighKick();
-            
-            if (attacking) {
-                sf::FloatRect hitbox;
-                int damage = 5;
-                bool isFinisher = false;
-
-                if (enemy.getIsAttacking()) { hitbox = enemy.getAttackBox(); damage = 5; }
-                else if (enemy.getIsKicking()) { hitbox = enemy.getKickBox(); damage = 10; }
-                else if (enemy.getIsUppercut()) { hitbox = enemy.getUppercutBox(); damage = 25; isFinisher = true; }
-                else if (enemy.getIsHighKick()) { hitbox = enemy.getHighKickBox(); damage = 30; isFinisher = true; }
-
-                if (hitbox.intersects(player.getBounds())) {
-                    std::cout << "¡Ouch, daño recibido! Daño: " << damage << (isFinisher ? " [REMATE RECIBIDO]\n" : "\n");
-                    player.takeHit(enemy.getPosition().x, damage, isFinisher);
-                }
-            }
-        }   
-
-        // 3. Renderizado
+        // 3. Renderizado ordenado por profundidad en Y
         window.clear(sf::Color(10, 10, 10));
-
         tilemap.draw(window);
-        
-        if (!enemy.isDead()) {
-            enemy.draw(window);
-        }
-        
-        if (!player.isDead()) {
-            player.draw(window);
+
+        if (!player.isDead() && !enemy.isDead()) {
+            if (player.getDepthY() <= enemy.getDepthY()) {
+                player.draw(window);
+                enemy.draw(window);
+            } else {
+                enemy.draw(window);
+                player.draw(window);
+            }
+        } else {
+            if (!enemy.isDead()) enemy.draw(window);
+            if (!player.isDead()) player.draw(window);
         }
 
         window.display();
