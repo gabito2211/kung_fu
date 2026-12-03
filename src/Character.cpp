@@ -1,5 +1,6 @@
 #include "Character.hpp"
 #include "Constants.hpp"
+#include "SoundManager.hpp"
 #include <cmath>
 #include <iostream>
 
@@ -7,6 +8,7 @@ Character::Character(float startX, float startY, int initialHealth)
     : health(initialHealth),
       isHurt(false),
       stunned(false),
+      isRolling(false),
       position(startX, startY),
       velocity(0.f, 0.f),
       z(0.f),
@@ -23,8 +25,7 @@ Character::Character(float startX, float startY, int initialHealth)
       activeAttack(AttackType::None),
       consecutivePunches(0),
       consecutiveKicks(0),
-      currentFrame(0),
-      frameTime(0.12f),
+      defaultOrigin(12.f, 32.f),
       facingDirection(1) {}
 
 bool Character::loadSpriteSheet(const std::string& path, const sf::IntRect& initialRect,
@@ -33,18 +34,68 @@ bool Character::loadSpriteSheet(const std::string& path, const sf::IntRect& init
         std::cerr << "Error al cargar textura desde: " << path << "\n";
         return false;
     }
+    defaultOrigin = origin;
     sprite.setTexture(texture);
     sprite.setTextureRect(initialRect);
-    sprite.setOrigin(origin);
-    sprite.setScale(facingDirection * scaleFactor, scaleFactor);
+    sprite.setOrigin(defaultOrigin);
+    sprite.setScale(static_cast<float>(facingDirection) * scaleFactor, scaleFactor);
     return true;
+}
+
+void Character::registerDefaultClips(float baseFrameTime) {
+    animator.addClip("idle",     AnimationClip::fromStrip(0, 0, 28, 36, 1, baseFrameTime, true));
+    animator.addClip("walk",     AnimationClip::fromStrip(0, 0, 28, 36, 4, baseFrameTime, true));
+    animator.addClip("run",      AnimationClip::fromStrip(140, 0, 28, 36, 2, baseFrameTime, true));
+    animator.addClip("jump",     AnimationClip::fromStrip(112, 0, 28, 36, 1, baseFrameTime, false));
+    animator.addClip("punch",    AnimationClip::fromStrip(28, 72, 28, 36, 3, baseFrameTime, false));
+    animator.addClip("kick",     AnimationClip::fromStrip(84, 36, 28, 36, 4, baseFrameTime, false));
+    animator.addClip("highkick", AnimationClip::fromStrip(196, 31, 28, 36, 1, baseFrameTime, false));
+    animator.addClip("uppercut", AnimationClip::fromStrip(111, 72, 28, 36, 2, baseFrameTime, false));
+    animator.addClip("flykick",  AnimationClip::fromStrip(0, 108, 28, 36, 1, baseFrameTime, false));
+    animator.addClip("roll",     AnimationClip::fromStrip(84, 108, 28, 36, 5, baseFrameTime, true));
+    animator.addClip("hurt",     AnimationClip::fromStrip(0, 216, 28, 36, 1, baseFrameTime, false));
+    animator.addClip("stun_air", AnimationClip::fromStrip(84, 108, 28, 36, 1, baseFrameTime, true));
+    animator.addClip("stun_ko",  AnimationClip::fromStrip(0, 252, 55, 36, 1, baseFrameTime, true));
+    animator.addClip("crouch", AnimationClip::fromStrip(56, 108, 28, 36, 1, baseFrameTime, false));
+    animator.play("idle");
+}
+
+std::string Character::resolveAnimationName() const {
+    if (isRolling) return "roll";
+    if (stunned) return (z > 0.f) ? "stun_air" : "stun_ko";
+    if (isHurt) return "hurt";
+    if (activeAttack == AttackType::FlyKick) return "flykick";
+    if (activeAttack == AttackType::Uppercut) return "uppercut";
+    if (activeAttack == AttackType::HighKick) return "highkick";
+    if (activeAttack == AttackType::Kick) return "kick";
+    if (activeAttack == AttackType::Punch) return "punch";
+    if (z > 0.f) return "jump";
+    if (isLanding) return "crouch";
+    if (isRunning && (std::abs(velocity.x) > 0.5f || std::abs(velocity.y) > 0.5f)) return "run";
+    if (std::abs(velocity.x) > 0.5f || std::abs(velocity.y) > 0.5f) return "walk";
+    return "idle";
+}
+
+void Character::syncAnimation(float scaleFactor) {
+    animator.play(resolveAnimationName());
+    animator.update(sprite, facingDirection, scaleFactor, defaultOrigin,
+                    sf::Vector2f(position.x, position.y - z));
 }
 
 void Character::startAttack(AttackType type) {
     activeAttack = type;
     attackClock.restart();
-    currentFrame = 0;
-    animationClock.restart();
+    animator.play(resolveAnimationName(), true);
+
+    switch (type) {
+    case AttackType::Punch:    SoundManager::instance().play("whiff_punch", 80.f, 1.05f); break;
+    case AttackType::Kick:     SoundManager::instance().play("whiff_kick", 85.f, 0.98f);  break;
+    case AttackType::Uppercut: SoundManager::instance().play("whoosh_heavy", 95.f, 0.92f); break;
+    case AttackType::HighKick: SoundManager::instance().play("whoosh_heavy", 95.f, 1.0f);  break;
+    case AttackType::FlyKick:  SoundManager::instance().play("whoosh_heavy", 95.f, 1.08f); break;
+    default: break;
+}
+
 }
 
 void Character::clearAttack() {
@@ -75,7 +126,7 @@ sf::FloatRect Character::getActiveAttackBox() const {
             width = 35.f; height = 25.f; offsetY = -35.f;
             break;
         case AttackType::FlyKick:
-            width = 35.f; height = 20.f; offsetY = -25.f; subtractZ = true;
+            width = 35.f; height = 60.f; offsetY = -25.f; subtractZ = true;
             break;
         case AttackType::None:
         default:
@@ -87,8 +138,8 @@ sf::FloatRect Character::getActiveAttackBox() const {
     return sf::FloatRect(boxX, boxY, width, height);
 }
 
-void Character::takeHit(float attackerX, int damage, bool isFinisher) {
-    if (stunned || isHurt || health <= 0) return;
+void Character::takeHit(float attackerX, int damage, bool isFinisher, AttackType attackType) {
+    if (stunned || isRolling || isHurt || health <= 0) return;
 
     health -= damage;
     if (health < 0) health = 0;
@@ -96,6 +147,16 @@ void Character::takeHit(float attackerX, int damage, bool isFinisher) {
     isHurt = true;
     hurtClock.restart();
     clearAttack();
+
+    if (attackType == AttackType::FlyKick) {
+        isRolling = true;
+        rollClock.restart();
+
+        float rollSpeed = 9.0f;
+        velocity.x = (position.x < attackerX) ? -rollSpeed : rollSpeed;
+        velocity.y = 0.f;
+        return;
+    }
 
     float knockback = isFinisher ? 18.0f : 6.0f;
     velocity.x = (position.x < attackerX) ? -knockback : knockback;
@@ -109,11 +170,6 @@ void Character::takeHit(float attackerX, int damage, bool isFinisher) {
 }
 
 void Character::updateTimersAndPhysics(const Tilemap& tilemap, float stunDurationSec) {
-    if (stunned && stunClock.getElapsedTime().asSeconds() >= stunDurationSec) {
-        stunned = false;
-    }
-
-    // Dentro de Character::updateTimersAndPhysics(const Tilemap& tilemap, float stunDurationSec)
     if (stunned) {
         if (stunClock.getElapsedTime().asSeconds() >= stunDurationSec) {
             stunned = false;
@@ -123,6 +179,25 @@ void Character::updateTimersAndPhysics(const Tilemap& tilemap, float stunDuratio
         } else {
             acceleration = sf::Vector2f(0.f, 0.f);
             velocity = sf::Vector2f(0.f, 0.f);
+        }
+    }
+
+    // 1. Actualizar temporizador de aterrizaje
+    if (isLanding && landingClock.getElapsedTime().asSeconds() >= landingDurationSec) {
+        isLanding = false;
+    }
+
+    bool wasInAir = (z > 0.f);
+
+    
+
+    if (isRolling) {
+        if (rollClock.getElapsedTime().asSeconds() >= 0.55f) {
+            isRolling = false;
+            velocity.x = 0.f;
+        } else {
+            acceleration = sf::Vector2f(0.f, 0.f);
+            velocity.y = 0.f;
         }
     }
 
@@ -149,11 +224,11 @@ void Character::updateTimersAndPhysics(const Tilemap& tilemap, float stunDuratio
         return;
     }
 
-    if (!stunned) {
+    if (!stunned && !isRolling) {
         velocity += acceleration;
     }
 
-    if (acceleration.x == 0.f) {
+    if (acceleration.x == 0.f && !isRolling) {
         velocity.x *= friction;
         if (std::abs(velocity.x) < 0.05f) {
             velocity.x = 0.f;
@@ -167,11 +242,13 @@ void Character::updateTimersAndPhysics(const Tilemap& tilemap, float stunDuratio
         }
     }
 
-    float speedSq = velocity.x * velocity.x + velocity.y * velocity.y;
-    if (speedSq > maxSpeed * maxSpeed) {
-        float speed = std::sqrt(speedSq);
-        velocity.x = (velocity.x / speed) * maxSpeed;
-        velocity.y = (velocity.y / speed) * maxSpeed;
+    if (!isRolling) {
+        float speedSq = velocity.x * velocity.x + velocity.y * velocity.y;
+        if (speedSq > maxSpeed * maxSpeed) {
+            float speed = std::sqrt(speedSq);
+            velocity.x = (velocity.x / speed) * maxSpeed;
+            velocity.y = (velocity.y / speed) * maxSpeed;
+        }
     }
 
     float oldX = position.x;
@@ -200,6 +277,11 @@ void Character::updateTimersAndPhysics(const Tilemap& tilemap, float stunDuratio
         if (z <= 0.f) {
             z = 0.f;
             vz = 0.f;
+
+            if (wasInAir && !isFallingIntoVoid && !fallenToVoid && !stunned && !isRolling) {
+                isLanding = true;
+                landingClock.restart();
+            }
         }
     }
 
@@ -207,21 +289,6 @@ void Character::updateTimersAndPhysics(const Tilemap& tilemap, float stunDuratio
         isFallingIntoVoid = true;
         vz = -1.0f;
     }
-}
-
-void Character::applySpriteAnimation(int startX, int rowY, int frameWidth, int frameHeight,
-                                     int numFrames, float scaleFactor) {
-    if (numFrames < 1) numFrames = 1;
-    if (currentFrame >= numFrames) currentFrame = 0;
-
-    if (animationClock.getElapsedTime().asSeconds() > frameTime) {
-        currentFrame = (currentFrame + 1) % numFrames;
-        animationClock.restart();
-    }
-
-    sprite.setTextureRect(sf::IntRect(startX + (currentFrame * frameWidth), rowY, frameWidth, frameHeight));
-    sprite.setScale(facingDirection * scaleFactor, scaleFactor);
-    sprite.setPosition(position.x, position.y - z);
 }
 
 void Character::draw(sf::RenderWindow& window) {

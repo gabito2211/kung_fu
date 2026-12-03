@@ -8,6 +8,9 @@ public:
     void handleInput();
     void update(const Tilemap& tilemap);
 
+protected:
+    std::string resolveAnimationName() const override;
+
 private:
     sf::Clock doubleTapClock;
     int lastDirection;
@@ -17,4 +20,6 @@ private:
 
     bool prevZPressed;
     bool prevXPressed;
+
+    mutable sf::Clock blinkClock;
 };

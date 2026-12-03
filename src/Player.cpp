@@ -20,11 +20,12 @@ Player::Player()
                     sf::IntRect(0, 0, 18, 32),
                     sf::Vector2f(12.f, 32.f),
                     2.5f);
+    registerDefaultClips(0.12f);
+    animator.addClip("blink", AnimationClip::fromStrip(0, 288, 28, 36, 1, 0.12f, true));
 }
 
 void Player::handleInput() {
-   
-    if (isHurt || isFallingIntoVoid) return;
+    if (isHurt || isRolling || isFallingIntoVoid) return;
 
     acceleration = sf::Vector2f(0.f, 0.f);
 
@@ -122,44 +123,24 @@ void Player::handleInput() {
     }
 }
 
+std::string Player::resolveAnimationName() const {
+    std::string base = Character::resolveAnimationName();
+    if (base == "idle") {
+        float elapsed = blinkClock.getElapsedTime().asSeconds();
+        if (elapsed >= 3.0f) {
+            if (elapsed <= 3.12f) {
+                return "blink";
+            }
+            blinkClock.restart();
+        }
+    } else {
+        blinkClock.restart();
+    }
+    return base;
+}
+
 void Player::update(const Tilemap& tilemap) {
     updateTimersAndPhysics(tilemap, 3.f);
     if (fallenToVoid) return;
-
-    int frameWidth = 28;
-    int frameHeight = 36;
-    int startX = 0;
-    int rowY = 0;
-    int numFrames = 1;
-
-    if (stunned) {
-        rowY = (z > 0.f) ? 216 : 252;
-        startX = 0;
-        startX = 0;
-         if(z == 0.f)
-         {
-            frameWidth = 55;
-         }
-        numFrames = 1;
-    } else if (isHurt) {
-        rowY = 216; startX = 0; numFrames = 1;
-    } else if (activeAttack == AttackType::FlyKick) {
-        rowY = 108; startX = 0; numFrames = 1;
-    } else if (activeAttack == AttackType::Uppercut) {
-        rowY = 72; startX = 111; numFrames = 2;
-    } else if (activeAttack == AttackType::HighKick) {
-        rowY = 31; startX = 196; numFrames = 1;
-    } else if (activeAttack == AttackType::Kick) {
-        rowY = 36; startX = 84; numFrames = 4;
-    } else if (activeAttack == AttackType::Punch) {
-        rowY = 36; startX = 0; numFrames = 3;
-    } else if (z > 0.f) {
-        rowY = 0; startX = 112; numFrames = 1;
-    } else if (isRunning && (std::abs(velocity.x) > 0.5f || std::abs(velocity.y) > 0.5f)) {
-        rowY = 0; startX = 140; numFrames = 2;
-    } else if (std::abs(velocity.x) > 0.5f || std::abs(velocity.y) > 0.5f) {
-        rowY = 0; startX = 0; numFrames = 4;
-    }
-
-    applySpriteAnimation(startX, rowY, frameWidth, frameHeight, numFrames, 2.5f);
+    syncAnimation(2.5f);
 }

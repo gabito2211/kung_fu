@@ -1,6 +1,8 @@
 #include <SFML/Graphics.hpp>
 #include "Player.hpp"
 #include "Enemy.hpp"
+#include "Animation.hpp"
+#include "SoundManager.hpp"
 #include "Tilemap.hpp"
 #include <iostream>
 #include <cstdlib>
@@ -39,7 +41,14 @@ void resolveHit(Character& attacker, Character& target, bool isPlayerAttacker) {
             std::cout << "¡Ouch, daño recibido! Daño: " << damage
                       << (isFinisher ? " [REMATE RECIBIDO]\n" : "\n");
         }
-        target.takeHit(attacker.getPosition().x, damage, isFinisher);
+
+        SoundManager::instance().play(isFinisher ? "hit_heavy" : "hit_light",
+                                      isFinisher ? 100.f : 85.f,
+                                      isFinisher ? 0.9f : 1.0f);
+        SoundManager::instance().play("land", 70.f);                              
+
+        // MODIFICADO: Pasar `active` como cuarto argumento
+        target.takeHit(attacker.getPosition().x, damage, isFinisher, active);
     }
 }
 
@@ -53,7 +62,14 @@ int main() {
 
     Player player;
     Enemy enemy(600.f, 480.f);
-    Tilemap tilemap;
+    Tilemap tilemap;  
+
+    SoundManager::instance().loadSound("whiff_punch",  "assets/audio/River City Ransom SFX (19).wav");
+    SoundManager::instance().loadSound("whiff_kick",   "assets/audio/River City Ransom SFX (20).wav");
+    SoundManager::instance().loadSound("whoosh_heavy", "assets/audio/heavy_swing.wav");
+    SoundManager::instance().loadSound("hit_light",    "assets/audio/River City Ransom SFX (20).wav");
+    SoundManager::instance().loadSound("hit_heavy",    "assets/audio/River City Ransom SFX (20).wav");
+    SoundManager::instance().loadSound("land",         "assets/audio/River City Ransom SFX ().wav");
 
     while (window.isOpen()) {
         sf::Event event;
@@ -108,3 +124,4 @@ int main() {
 
     return 0;
 }
+
