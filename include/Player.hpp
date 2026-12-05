@@ -1,11 +1,13 @@
 #pragma once
 #include "Character.hpp"
 
+class Prop;
+
 class Player : public Character {
 public:
     Player();
 
-    void handleInput();
+    void handleInput(Prop* nearbyProp = nullptr);
     void update(const Tilemap& tilemap);
 
 protected:

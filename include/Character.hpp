@@ -1,8 +1,11 @@
 #pragma once
 #include <SFML/Graphics.hpp>
 #include <string>
+#include <cmath>
 #include "Tilemap.hpp"
 #include "Animation.hpp"
+
+class Prop;
 
 enum class AttackType {
     None,
@@ -15,6 +18,9 @@ enum class AttackType {
 
 class Character {
 public:
+
+    bool isThrowingState() const { return isThrowing; }
+
     Character(float startX, float startY, int initialHealth);
     virtual ~Character() = default;
 
@@ -35,6 +41,13 @@ public:
     bool isAttackingState() const { return activeAttack != AttackType::None; }
     bool isLandingState() const { return isLanding; }
 
+    // Estado y acciones para cargar/lanzar objetos (Prop)
+    bool isCarrying() const { return carryingProp_ != nullptr; }
+    bool tryPickUp(Prop& prop, float maxReach = 38.f);
+    bool tryThrowCarried(float throwSpeedX = 11.5f, float throwVz = 4.5f);
+    void dropCarried();
+    void syncCarriedProp();
+
     sf::FloatRect getBounds() const;
     sf::FloatRect getActiveAttackBox() const;
 
@@ -50,7 +63,7 @@ protected:
 
     bool isLanding;
     sf::Clock landingClock;
-    float landingDurationSec = 0.25f; // Ajusta cuántos segundos o décimas dura agachado
+    float landingDurationSec = 0.25f;
 
     void startAttack(AttackType type);
     void clearAttack();
@@ -63,6 +76,10 @@ protected:
                !fallenToVoid && !isAttackingState() && z == 0.f &&
                std::abs(velocity.x) <= 0.5f && std::abs(velocity.y) <= 0.5f;
     }
+
+    bool isThrowing;
+    sf::Clock throwClock;
+    float throwDurationSec = 0.25f;
 
     bool isHurt;
     sf::Clock hurtClock;
@@ -93,6 +110,9 @@ protected:
     sf::Clock attackClock;
     int consecutivePunches;
     int consecutiveKicks;
+
+    Prop* carryingProp_;
+    bool justPickedUp_;
 
     sf::Texture texture;
     sf::Sprite sprite;

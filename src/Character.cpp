@@ -1,11 +1,14 @@
 #include "Character.hpp"
+#include "Prop.hpp"
 #include "Constants.hpp"
 #include "SoundManager.hpp"
 #include <cmath>
 #include <iostream>
 
 Character::Character(float startX, float startY, int initialHealth)
-    : health(initialHealth),
+    : isLanding(false),
+      health(initialHealth),
+      isThrowing(false),
       isHurt(false),
       stunned(false),
       isRolling(false),
@@ -25,6 +28,8 @@ Character::Character(float startX, float startY, int initialHealth)
       activeAttack(AttackType::None),
       consecutivePunches(0),
       consecutiveKicks(0),
+      carryingProp_(nullptr),
+      justPickedUp_(false),
       defaultOrigin(12.f, 32.f),
       facingDirection(1) {}
 
@@ -43,20 +48,23 @@ bool Character::loadSpriteSheet(const std::string& path, const sf::IntRect& init
 }
 
 void Character::registerDefaultClips(float baseFrameTime) {
-    animator.addClip("idle",     AnimationClip::fromStrip(0, 0, 28, 36, 1, baseFrameTime, true));
-    animator.addClip("walk",     AnimationClip::fromStrip(0, 0, 28, 36, 4, baseFrameTime, true));
-    animator.addClip("run",      AnimationClip::fromStrip(140, 0, 28, 36, 2, baseFrameTime, true));
-    animator.addClip("jump",     AnimationClip::fromStrip(112, 0, 28, 36, 1, baseFrameTime, false));
-    animator.addClip("punch",    AnimationClip::fromStrip(28, 72, 28, 36, 3, baseFrameTime, false));
-    animator.addClip("kick",     AnimationClip::fromStrip(84, 36, 28, 36, 4, baseFrameTime, false));
-    animator.addClip("highkick", AnimationClip::fromStrip(196, 31, 28, 36, 1, baseFrameTime, false));
-    animator.addClip("uppercut", AnimationClip::fromStrip(111, 72, 28, 36, 2, baseFrameTime, false));
-    animator.addClip("flykick",  AnimationClip::fromStrip(0, 108, 28, 36, 1, baseFrameTime, false));
-    animator.addClip("roll",     AnimationClip::fromStrip(84, 108, 28, 36, 5, baseFrameTime, true));
-    animator.addClip("hurt",     AnimationClip::fromStrip(0, 216, 28, 36, 1, baseFrameTime, false));
-    animator.addClip("stun_air", AnimationClip::fromStrip(84, 108, 28, 36, 1, baseFrameTime, true));
-    animator.addClip("stun_ko",  AnimationClip::fromStrip(0, 252, 55, 36, 1, baseFrameTime, true));
-    animator.addClip("crouch", AnimationClip::fromStrip(56, 108, 28, 36, 1, baseFrameTime, false));
+    animator.addClip("idle",       AnimationClip::fromStrip(0, 0, 28, 36, 1, baseFrameTime, true));
+    animator.addClip("walk",       AnimationClip::fromStrip(0, 0, 28, 36, 4, baseFrameTime, true));
+    animator.addClip("run",        AnimationClip::fromStrip(140, 0, 28, 36, 2, baseFrameTime, true));
+    animator.addClip("jump",       AnimationClip::fromStrip(112, 0, 28, 36, 1, baseFrameTime, false));
+    animator.addClip("punch",      AnimationClip::fromStrip(28, 72, 28, 36, 3, baseFrameTime, false));
+    animator.addClip("kick",       AnimationClip::fromStrip(84, 36, 28, 36, 4, baseFrameTime, false));
+    animator.addClip("highkick",   AnimationClip::fromStrip(196, 31, 28, 36, 1, baseFrameTime, false));
+    animator.addClip("uppercut",   AnimationClip::fromStrip(111, 72, 28, 36, 2, baseFrameTime, false));
+    animator.addClip("flykick",    AnimationClip::fromStrip(0, 108, 28, 36, 1, baseFrameTime, false));
+    animator.addClip("roll",       AnimationClip::fromStrip(84, 108, 28, 36, 5, baseFrameTime, true));
+    animator.addClip("hurt",       AnimationClip::fromStrip(0, 216, 28, 36, 1, baseFrameTime, false));
+    animator.addClip("stun_air",   AnimationClip::fromStrip(84, 108, 28, 36, 1, baseFrameTime, true));
+    animator.addClip("stun_ko",    AnimationClip::fromStrip(0, 252, 55, 36, 1, baseFrameTime, true));
+    animator.addClip("crouch",     AnimationClip::fromStrip(56, 108, 28, 36, 1, baseFrameTime, false));
+    animator.addClip("carry_idle", AnimationClip::fromStrip(0, 180, 28, 36, 1, baseFrameTime, true));
+    animator.addClip("carry_walk", AnimationClip::fromStrip(0, 180, 28, 36, 4, baseFrameTime, true));
+    animator.addClip("throw",      AnimationClip::fromStrip(168, 180, 28, 36, 2, baseFrameTime, false));
     animator.play("idle");
 }
 
@@ -64,6 +72,7 @@ std::string Character::resolveAnimationName() const {
     if (isRolling) return "roll";
     if (stunned) return (z > 0.f) ? "stun_air" : "stun_ko";
     if (isHurt) return "hurt";
+    if (isThrowing && animator.hasClip("throw")) return "throw";
     if (activeAttack == AttackType::FlyKick) return "flykick";
     if (activeAttack == AttackType::Uppercut) return "uppercut";
     if (activeAttack == AttackType::HighKick) return "highkick";
@@ -71,6 +80,14 @@ std::string Character::resolveAnimationName() const {
     if (activeAttack == AttackType::Punch) return "punch";
     if (z > 0.f) return "jump";
     if (isLanding) return "crouch";
+
+    if (isCarrying()) {
+        bool moving = (std::abs(velocity.x) > 0.5f || std::abs(velocity.y) > 0.5f);
+        if (moving && animator.hasClip("carry_walk")) return "carry_walk";
+        if (!moving && animator.hasClip("carry_idle")) return "carry_idle";
+        return moving ? "walk" : "idle";
+    }
+
     if (isRunning && (std::abs(velocity.x) > 0.5f || std::abs(velocity.y) > 0.5f)) return "run";
     if (std::abs(velocity.x) > 0.5f || std::abs(velocity.y) > 0.5f) return "walk";
     return "idle";
@@ -82,20 +99,73 @@ void Character::syncAnimation(float scaleFactor) {
                     sf::Vector2f(position.x, position.y - z));
 }
 
+bool Character::tryPickUp(Prop& prop, float maxReach) {
+    if (carryingProp_ != nullptr || isDead() || isHurt || stunned || isRolling || isFallingIntoVoid) {
+        return false;
+    }
+    if (activeAttack != AttackType::None || z != 0.f) {
+        return false;
+    }
+    if (!prop.canBePickedUpBy(position, z, maxReach)) {
+        return false;
+    }
+
+    prop.pickUp(this);
+    carryingProp_ = &prop;
+    justPickedUp_ = true;
+    isRunning = false;
+    maxSpeed = walkMaxSpeed;
+    velocity.x *= 0.4f;
+    velocity.y *= 0.4f;
+    syncCarriedProp();
+    return true;
+}
+
+bool Character::tryThrowCarried(float throwSpeedX, float throwVz) {
+    if (carryingProp_ == nullptr) {
+        return false;
+    }
+    carryingProp_->throwProp(facingDirection, throwSpeedX, throwVz);
+    carryingProp_ = nullptr;
+    isThrowing = true;
+    throwClock.restart();
+    if (animator.hasClip("throw")) {
+        animator.play("throw", true);
+    }
+    return true;
+}
+
+void Character::dropCarried() {
+    if (carryingProp_ != nullptr) {
+        carryingProp_->drop();
+        carryingProp_ = nullptr;
+    }
+}
+
+void Character::syncCarriedProp() {
+    if (carryingProp_ != nullptr) {
+        if (carryingProp_->hasFallen() || isDead()) {
+            dropCarried();
+            return;
+        }
+        carryingProp_->updateCarriedPosition(position, z, 56.f);
+    }
+}
+
 void Character::startAttack(AttackType type) {
+    if (isCarrying()) return;
     activeAttack = type;
     attackClock.restart();
     animator.play(resolveAnimationName(), true);
 
     switch (type) {
-    case AttackType::Punch:    SoundManager::instance().play("whiff_punch", 80.f, 1.05f); break;
-    case AttackType::Kick:     SoundManager::instance().play("whiff_kick", 85.f, 0.98f);  break;
-    case AttackType::Uppercut: SoundManager::instance().play("whoosh_heavy", 95.f, 0.92f); break;
-    case AttackType::HighKick: SoundManager::instance().play("whoosh_heavy", 95.f, 1.0f);  break;
-    case AttackType::FlyKick:  SoundManager::instance().play("whoosh_heavy", 95.f, 1.08f); break;
-    default: break;
-}
-
+        case AttackType::Punch:    SoundManager::instance().play("whiff_punch", 80.f, 1.05f); break;
+        case AttackType::Kick:     SoundManager::instance().play("whiff_kick", 85.f, 0.98f);  break;
+        case AttackType::Uppercut: SoundManager::instance().play("whoosh_heavy", 95.f, 0.92f); break;
+        case AttackType::HighKick: SoundManager::instance().play("whoosh_heavy", 95.f, 1.0f);  break;
+        case AttackType::FlyKick:  SoundManager::instance().play("whoosh_heavy", 95.f, 1.08f); break;
+        default: break;
+    }
 }
 
 void Character::clearAttack() {
@@ -141,6 +211,8 @@ sf::FloatRect Character::getActiveAttackBox() const {
 void Character::takeHit(float attackerX, int damage, bool isFinisher, AttackType attackType) {
     if (stunned || isRolling || isHurt || health <= 0) return;
 
+    dropCarried();
+
     health -= damage;
     if (health < 0) health = 0;
 
@@ -170,6 +242,18 @@ void Character::takeHit(float attackerX, int damage, bool isFinisher, AttackType
 }
 
 void Character::updateTimersAndPhysics(const Tilemap& tilemap, float stunDurationSec) {
+    if (isCarrying()) {
+        isRunning = false;
+        maxSpeed = walkMaxSpeed;
+        if (z == 0.f && vz > 0.f) {
+            vz = 0.f;
+        }
+    }
+
+    if (isThrowing && throwClock.getElapsedTime().asSeconds() >= throwDurationSec) {
+        isThrowing = false;
+    }
+
     if (stunned) {
         if (stunClock.getElapsedTime().asSeconds() >= stunDurationSec) {
             stunned = false;
@@ -182,14 +266,11 @@ void Character::updateTimersAndPhysics(const Tilemap& tilemap, float stunDuratio
         }
     }
 
-    // 1. Actualizar temporizador de aterrizaje
     if (isLanding && landingClock.getElapsedTime().asSeconds() >= landingDurationSec) {
         isLanding = false;
     }
 
     bool wasInAir = (z > 0.f);
-
-    
 
     if (isRolling) {
         if (rollClock.getElapsedTime().asSeconds() >= 0.55f) {
@@ -214,6 +295,7 @@ void Character::updateTimersAndPhysics(const Tilemap& tilemap, float stunDuratio
     }
 
     if (isFallingIntoVoid) {
+        dropCarried();
         vz -= GRAVITY;
         z += vz;
         if (z < -100.f) {
@@ -289,6 +371,8 @@ void Character::updateTimersAndPhysics(const Tilemap& tilemap, float stunDuratio
         isFallingIntoVoid = true;
         vz = -1.0f;
     }
+
+    syncCarriedProp();
 }
 
 void Character::draw(sf::RenderWindow& window) {

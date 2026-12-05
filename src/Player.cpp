@@ -1,4 +1,5 @@
 #include "Player.hpp"
+#include "Prop.hpp"
 #include "Constants.hpp"
 #include <cmath>
 
@@ -24,7 +25,7 @@ Player::Player()
     animator.addClip("blink", AnimationClip::fromStrip(0, 288, 28, 36, 1, 0.12f, true));
 }
 
-void Player::handleInput() {
+void Player::handleInput(Prop* nearbyProp) {
     if (isHurt || isRolling || isFallingIntoVoid) return;
 
     acceleration = sf::Vector2f(0.f, 0.f);
@@ -33,20 +34,29 @@ void Player::handleInput() {
     bool currentRight = sf::Keyboard::isKeyPressed(sf::Keyboard::D) || sf::Keyboard::isKeyPressed(sf::Keyboard::Right);
 
     bool currentZ = sf::Keyboard::isKeyPressed(sf::Keyboard::Z);
-    if (currentZ && !prevZPressed && activeAttack == AttackType::None && z == 0.f) {
-        consecutivePunches++;
-        consecutiveKicks = 0;
-        if (consecutivePunches >= 3) {
-            startAttack(AttackType::Uppercut);
-            consecutivePunches = 0;
-        } else {
-            startAttack(AttackType::Punch);
+    bool zPressedThisFrame = currentZ && !prevZPressed;
+
+    if (zPressedThisFrame) {
+        if (isCarrying()) {
+            // Si lleva la caja encima, Z la lanza
+            tryThrowCarried(11.5f, 4.5f);
+        } else if (nearbyProp != nullptr && tryPickUp(*nearbyProp, 38.f)) {
+            // Si está cerca de la caja, Z la recoge en vez de golpear
+        } else if (activeAttack == AttackType::None && z == 0.f) {
+            consecutivePunches++;
+            consecutiveKicks = 0;
+            if (consecutivePunches >= 3) {
+                startAttack(AttackType::Uppercut);
+                consecutivePunches = 0;
+            } else {
+                startAttack(AttackType::Punch);
+            }
         }
     }
     prevZPressed = currentZ;
 
     bool currentX = sf::Keyboard::isKeyPressed(sf::Keyboard::X);
-    if (currentX && !prevXPressed && activeAttack == AttackType::None) {
+    if (!isCarrying() && currentX && !prevXPressed && activeAttack == AttackType::None) {
         if (z > 0.f) {
             startAttack(AttackType::FlyKick);
         } else {
@@ -65,34 +75,42 @@ void Player::handleInput() {
     if (activeAttack == AttackType::Punch || activeAttack == AttackType::Kick) {
         acceleration.x = 0.f;
     } else {
-        if (currentLeft && !prevLeftPressed) {
-            if (lastDirection == -1 && wasKeyReleased && doubleTapClock.getElapsedTime().asMilliseconds() < 300) {
-                isRunning = true;
-            } else {
-                lastDirection = -1;
-                isRunning = false;
+        if (isCarrying()) {
+            // Con la caja encima solo puede caminar (no correr)
+            isRunning = false;
+            maxSpeed = walkMaxSpeed;
+            prevLeftPressed = currentLeft;
+            prevRightPressed = currentRight;
+        } else {
+            if (currentLeft && !prevLeftPressed) {
+                if (lastDirection == -1 && wasKeyReleased && doubleTapClock.getElapsedTime().asMilliseconds() < 300) {
+                    isRunning = true;
+                } else {
+                    lastDirection = -1;
+                    isRunning = false;
+                }
+                doubleTapClock.restart();
+                wasKeyReleased = false;
             }
-            doubleTapClock.restart();
-            wasKeyReleased = false;
-        }
-        if (!currentLeft && prevLeftPressed) wasKeyReleased = true;
+            if (!currentLeft && prevLeftPressed) wasKeyReleased = true;
 
-        if (currentRight && !prevRightPressed) {
-            if (lastDirection == 1 && wasKeyReleased && doubleTapClock.getElapsedTime().asMilliseconds() < 300) {
-                isRunning = true;
-            } else {
-                lastDirection = 1;
-                isRunning = false;
+            if (currentRight && !prevRightPressed) {
+                if (lastDirection == 1 && wasKeyReleased && doubleTapClock.getElapsedTime().asMilliseconds() < 300) {
+                    isRunning = true;
+                } else {
+                    lastDirection = 1;
+                    isRunning = false;
+                }
+                doubleTapClock.restart();
+                wasKeyReleased = false;
             }
-            doubleTapClock.restart();
-            wasKeyReleased = false;
+            if (!currentRight && prevRightPressed) wasKeyReleased = true;
+
+            prevLeftPressed = currentLeft;
+            prevRightPressed = currentRight;
+
+            maxSpeed = isRunning ? runMaxSpeed : walkMaxSpeed;
         }
-        if (!currentRight && prevRightPressed) wasKeyReleased = true;
-
-        prevLeftPressed = currentLeft;
-        prevRightPressed = currentRight;
-
-        maxSpeed = isRunning ? runMaxSpeed : walkMaxSpeed;
 
         if (currentLeft) {
             acceleration.x = -accRate;
@@ -117,7 +135,9 @@ void Player::handleInput() {
         isRunning = false;
     }
 
-    if ((sf::Keyboard::isKeyPressed(sf::Keyboard::Space) || sf::Keyboard::isKeyPressed(sf::Keyboard::K)) &&
+    // Con la caja encima no puede saltar
+    if (!isCarrying() &&
+        (sf::Keyboard::isKeyPressed(sf::Keyboard::Space) || sf::Keyboard::isKeyPressed(sf::Keyboard::K)) &&
         z == 0.f && activeAttack == AttackType::None) {
         vz = 12.5f;
     }
